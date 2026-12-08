@@ -5,11 +5,12 @@ import pandas as pd
 import torch
 import torchaudio
 
-
 class SpecScaler(torch.nn.Module):
     def forward(self, spectrogram):
-        return torch.log(spectrogram.clamp_(1e-9, 1e9))
-
+        spectrogram = torch.log(spectrogram.clamp_min(1e-9))
+        mean = spectrogram.mean(dim=(-2, -1),keepdim=True)
+        std = spectrogram.std(dim=(-2, -1), keepdim=True).clamp_min(1e-5)
+        return (spectrogram - mean) / std
 
 class SpotterDataset(torch.utils.data.Dataset):
     def __init__(

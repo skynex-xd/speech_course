@@ -5,16 +5,22 @@ model:
   n_classes: ${len:${train_dataloader.dataset.idx_to_keyword}}
   kernels:
     - 3
-    - 3
+    - 7
+  temporal_kernels:
+    - 7
+    - 15
   strides:
+    - 2
+    - 1
+  pool_sizes:
     - 2
     - 2
   channels:
-    - 32
-    - 32
-  hidden_size: 16
+    - 64
+    - 64
+  hidden_size: 8
   activation:
-    _target_: torch.nn.ReLU
+    _target_: torch.nn.SiLU
 
 train_dataloader:
   _target_: torch.utils.data.DataLoader
@@ -89,3 +95,8 @@ logger:
 optim:
   _target_: torch.optim.Adam
   lr: 1e-3
+
+scheduler:
+  _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+  T_max: 8000
+  eta_min: 1e-5

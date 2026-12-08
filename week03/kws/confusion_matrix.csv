@@ -1,0 +1,6 @@
+,pred_sber,pred_joy,pred_afina,pred_salut,pred_filler
+true_sber,18066,476,324,144,685
+true_joy,382,19178,391,144,656
+true_afina,287,473,18726,111,659
+true_salut,378,524,372,13932,617
+true_filler,299,385,412,141,19506

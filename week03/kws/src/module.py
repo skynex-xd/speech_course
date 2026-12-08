@@ -31,6 +31,11 @@ class KWS(pl.LightningModule):
 
     def on_train_start(self):
 
+        print(
+            "Real params:",
+            sum(p.numel() for p in self.model.parameters())
+        )
+
         features_params = self.conf.train_dataloader.dataset.transforms[0]
 
         sample_inputs = torch.randn(
@@ -107,4 +112,16 @@ class KWS(pl.LightningModule):
             self.conf.optim,
             params=self.model.parameters(),
         )
-        return {"optimizer": optimizer}
+        
+        scheduler = hydra.utils.instantiate(
+            self.conf.scheduler,
+            optimizer=optimizer,
+        )
+
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {
+                "scheduler": scheduler,
+                "interval": "step",
+            },
+        }

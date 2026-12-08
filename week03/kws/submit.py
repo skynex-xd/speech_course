@@ -34,6 +34,17 @@ def main(conf: omegaconf.DictConfig) -> None:
     ids = torch.cat(ids_tensor).numpy()
     labels = torch.cat(labels_tensor).numpy().tolist()
 
+    from collections import Counter
+
+    print("Prediction distribution:")
+    print(
+        Counter(
+            conf.predict_dataloader.dataset.idx_to_keyword[label]
+            for label in labels
+        )
+    )
+
+
     df = pd.read_csv(conf.predict_dataloader.dataset.manifest_path).iloc[ids]
     df["label"] = [
         conf.predict_dataloader.dataset.idx_to_keyword[label] for label in labels
