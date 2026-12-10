@@ -11,12 +11,13 @@ import time
 
 import torch
 import torchaudio
+import torch.nn.functional as F
 
 from src.data import ASRDataset, DurationBatchSampler
 from src.features import SpecAugment
 from src.metrics import wer
 from src.model import ASR
-
+from src.concat_data import ConcatDataset
 
 def main():
     ap = argparse.ArgumentParser()
@@ -32,6 +33,9 @@ def main():
     ap.add_argument("--max_dur", type=float, default=20)
     # TODO bonus: knowledge distillation from the offline model
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--concat", action="store_true")
+    ap.add_argument("--distill", action="store_true")
+    ap.add_argument("--kd_weight", type=float, default=5.0)
     a = ap.parse_args()
 
     assert a.chunk > 0 and a.left > 0, "streaming model: chunk > 0 and left > 0"
@@ -40,7 +44,19 @@ def main():
     amp = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16  # T4 (sm75): fp16
     model = ASR.load(a.init, dev).float().train()
     # TODO bonus: the offline model as a teacher
+    teacher = None
+    if a.distill:
+        teacher = ASR.load(a.init, dev).float().eval()
+        teacher.requires_grad_(False)
+        print(f"Knowledge Distillation enabled, weight={a.kd_weight}", flush=True)
+    
     train = ASRDataset(f"{a.data}/train.jsonl", tokenizer=model.tokenizer, max_dur=a.max_dur)
+
+    if a.concat:
+        train = ConcatDataset(train, seed=a.seed, max_dur=a.max_dur)
+        merged = sum(len(group) > 1 for group in train.groups)
+        print(f"ConcatDataset: {len(train)} samples, {merged} concatenated samples",flush=True)
+
     sampler = DurationBatchSampler([r["duration"] for r in train.rows], a.batch_sec, shuffle=True, seed=a.seed)
     loader = torch.utils.data.DataLoader(train, batch_sampler=sampler, collate_fn=ASRDataset.collate, num_workers=4)
     spec_augment = SpecAugment()
@@ -54,6 +70,8 @@ def main():
     while step < a.steps:
         sampler.set_epoch(epoch)
         for b in loader:
+            if a.concat:
+                assert b["wav_len"].sum().item() <= a.batch_sec * 16000, ("Audio budget exceeded")
             x, n = b["wav"].to(dev), b["wav_len"].to(dev)
             y, y_len = b["tokens"].to(dev), b["tokens_len"].to(dev)
             with torch.no_grad():
@@ -66,6 +84,16 @@ def main():
                                                    blank=model.rnnt.blank, reduction="mean",
                                                    fused_log_softmax=False)  # the joint gives log-probs
             # TODO bonus: extra losses (e.g. distillation) go here
+            if teacher is not None:
+                with torch.no_grad():
+                    with torch.autocast("cuda", dtype=amp):
+                        teacher_enc, _ = teacher.encoder(mel, mel_len, chunk=0, left=0)
+
+                valid = (torch.arange(enc.size(1), device=enc.device)[None, :] < enc_len[:, None])
+                distance = 1.0 - F.cosine_similarity(enc.float(), teacher_enc.float(), dim=-1)
+                kd_loss = ((distance * valid).sum() / valid.sum().clamp_min(1))
+                loss = loss + a.kd_weight * kd_loss
+
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)

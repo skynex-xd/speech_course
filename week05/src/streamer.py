@@ -36,26 +36,101 @@ class Streamer:
             "dec": None,                                # RNN-T decoder state (model.rnnt.greedy)
         }
 
+    def _mel(self, audio, state):
+        wav = torch.cat((state["audio"], audio))
+
+        if wav.numel() < 320:
+            state["audio"] = wav
+            return wav.new_empty(64, 0)
+        
+        mel = self.m.features.mel(wav[None])[0].clamp(1e-9, 1e9).log()
+        state["audio"] = wav[160 * mel.size(-1):].clone()
+        return mel
+
+    def _subsample(self, x, state, key, conv, final=False):
+        buf = torch.cat((state[key], x), dim=-1)
+
+        if final:
+            buf = F.pad(buf, (0, 2))
+
+        if buf.size(-1) < 5:
+            state[key] = buf
+            return buf.new_empty(conv.out_channels, 0)
+        
+        y = F.conv1d(buf[None], conv.weight, conv.bias, stride=2).relu()[0]
+        state[key] = buf[:, 2 * y.size(-1):].clone()
+        return y
+
+    def _encode_chunk(self, frames, state):
+        x = frames[None]
+        T = x.size(1)
+        pos = torch.arange(state["pos"], state["pos"] + T, device=x.device)
+        pad = torch.zeros(1, T, dtype=torch.bool, device=x.device)
+
+        for i, layer in enumerate(self.m.encoder.layers):
+            x = x + 0.5 * layer.feed_forward1(layer.norm_feed_forward1(x))
+            q, k, v = layer.self_attn.qkv(layer.norm_self_att(x), pos)
+
+            if state["kv"][i] is not None:
+                old_k, old_v = state["kv"][i]
+                k = torch.cat((old_k, k), dim=2)
+                v = torch.cat((old_v, v), dim=2)
+
+            mask = torch.ones(1, T, k.size(2), dtype=torch.bool, device=x.device)
+            x = x + layer.self_attn.attend(q, k, v, mask)
+            state["kv"][i] = (k[:, :, -self.left:].clone(), v[:, :, -self.left:].clone())
+            c = layer.conv.pre(layer.norm_conv(x), pad)
+            conv = layer.conv.depthwise_conv
+            r = conv.kernel_size[0] // 2
+            prev = state["conv"][i]
+
+            if prev is None:
+                prev = c.new_zeros(1, c.size(1), r)
+
+            buf = torch.cat((prev, c), dim=-1)
+            y = F.conv1d(F.pad(buf, (0, r)), conv.weight, conv.bias, groups=conv.groups)
+            state["conv"][i] = (buf[..., -r:].clone() if r else buf[..., :0].clone())
+            x = x + layer.conv.post(y)
+            x = x + 0.5 * layer.feed_forward2(layer.norm_feed_forward2(x))
+            x = layer.norm_out(x)
+        state["pos"] += T
+        return self.m.encoder.out_proj(x)[0]
+
+    def _drain(self, frames, state, final=False):
+        pending = torch.cat((state["frames"], frames), dim=0)
+        encs = []
+        offset = 0
+        while pending.size(0) - offset >= self.chunk:
+            encs.append(self._encode_chunk(pending[offset:offset + self.chunk], state))
+            offset += self.chunk
+
+        if final and offset < pending.size(0):
+            encs.append(self._encode_chunk(pending[offset:], state))
+            offset = pending.size(0)
+
+        state["frames"] = pending[offset:].clone()
+        if not encs:
+            return [], pending.new_empty(0, 768), state
+
+        enc = torch.cat(encs, dim=0)
+        lengths = torch.tensor([enc.size(0)], device=enc.device)
+        out, state["dec"] = self.m.rnnt.greedy(enc[None], lengths, state["dec"])
+        return out[0][0], enc, state
+
+    @torch.no_grad()
     def step(self, audio, state):
-        """audio: 1-d float tensor (16 kHz) of any length -> (new tokens: list[int], enc [n, 768], state).
+        audio = audio.to(state["audio"])
+        mel = self._mel(audio, state)
+        convs = self.m.encoder.pre_encode.conv
+        x = self._subsample(mel, state, "sub1", convs[0])
+        x = self._subsample(x, state, "sub2", convs[2])
+        return self._drain(x.transpose(0, 1), state)
 
-        The pipeline; each stage keeps in `state` what the next call will still need:
-        1. mel (model.features.mel + log as in LogMel): frame m = samples [160 m, 160 m + 320); windows
-           overlap, so keep the samples that are not yet covered by a whole frame.
-        2. subsampling (model.encoder.pre_encode.conv[0], [2], each + ReLU): conv k=5, stride 2, padding 2, output j
-           needs inputs 2j-2 .. 2j+2. At the stream start the left padding is zeros; zeros on the right only in flush().
-        3. encoder: wait for a full chunk of `chunk` frames, then repeat ConformerLayer.forward with caches:
-           attention (self_attn.qkv / attend) over [K, V of at most `left` previous frames, the chunk], positions
-           continue across chunks; depthwise conv (conv.pre / post) with the k//2 previous inputs and zeros after
-           the chunk, as your depthwise_conv does; then model.encoder.out_proj.
-        4. RNN-T greedy over the new frames: model.rnnt.greedy(enc, enc_len, state) continues from the decoder
-           state of the previous call.
-        """
-        # TODO 3
-        raise NotImplementedError("TODO 3")
-
+    @torch.no_grad()
     def flush(self, state):
-        """End of stream: finish the last, possibly incomplete, chunk (zeros on the right of the subsampling,
-        as in the offline model) -> (tokens, enc, state of a new stream)."""
-        # TODO 3
-        raise NotImplementedError("TODO 3")
+        convs = self.m.encoder.pre_encode.conv
+        mel = state["sub1"].new_empty(64, 0)
+        x = self._subsample(mel, state, "sub1", convs[0], final=True)
+        x = self._subsample(x, state, "sub2", convs[2], final=True)
+        tokens, enc, _ = self._drain(x.transpose(0, 1), state, final=True)
+        return tokens, enc, self.init_state()

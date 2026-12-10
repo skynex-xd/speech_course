@@ -1,9 +1,35 @@
-.mypy_cache
-__pycache__
-lightning_logs
-outputs
-.DS_Store
-submit.csv
-.ipynb_checkpoints
-
+# Python
+__pycache__/
+*.pyc
 .venv/
+venv/
+.ipynb_checkpoints/
+
+# Training artifacts
+lightning_logs/
+outputs/
+checkpoints/
+*.ckpt
+*.pt
+*.pth
+*.onnx
+events.out.tfevents.*
+
+# Datasets
+/week03/kws/data/
+/week05/data/
+
+# IDE
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+.env
+
+/week05/logs/*
+!/week05/logs/train_c12_l32_concat.log
+
+# HW2 intermediate evaluation results
+/week05/results_*.json
+!/week05/results_c12_l32_concat.json

@@ -12,11 +12,15 @@ from torch import nn
 
 
 def attention_mask(T: int, chunk: int, left: int, device=None) -> torch.Tensor:
-    """[T, T] bool, True = query t may attend to key s. chunk >= 1 and left >= 1 (chunk = 0: offline)."""
+    """[T, T] bool, True = query t may attend to key s."""
     if chunk == 0:
         return torch.ones(T, T, dtype=torch.bool, device=device)
-    # TODO 1: chunk mask with limited left context
-    raise NotImplementedError("TODO 1")
+    
+    t = torch.arange(T, device=device)
+    start = (t // chunk) * chunk
+    s = t[None, :]
+
+    return ((s >= (start - left)[:, None]) & (s < (start + chunk)[:, None]))
 
 
 def depthwise_conv(x: torch.Tensor, conv: nn.Conv1d, chunk: int) -> torch.Tensor:
@@ -24,5 +28,17 @@ def depthwise_conv(x: torch.Tensor, conv: nn.Conv1d, chunk: int) -> torch.Tensor
     k = conv.kernel_size[0]
     if chunk == 0:
         return F.conv1d(x, conv.weight, conv.bias, padding=k // 2, groups=conv.groups)
-    # TODO 2: the conv must not see frames after the end of the current chunk
-    raise NotImplementedError("TODO 2")
+    
+    B, d, T = x.shape
+    r = k // 2
+    if T == 0:
+        return x
+    
+    n = (T + chunk - 1) // chunk
+    extra = n * chunk - T
+    windows = F.pad(x, (r, extra)).unfold(2, r + chunk, chunk)
+    windows = windows.permute(0, 2, 1, 3).reshape(B * n, d, r + chunk)
+    windows = F.pad(windows, (0, r))
+    y = F.conv1d(windows, conv.weight, conv.bias, groups=conv.groups)
+
+    return y.reshape(B, n, d, chunk).permute(0, 2, 1, 3).reshape(B, d, n * chunk)[..., :T]
