@@ -1,11 +1,8 @@
-# Python
 __pycache__/
 *.pyc
 .venv/
 venv/
 .ipynb_checkpoints/
-
-# Training artifacts
 lightning_logs/
 outputs/
 checkpoints/
@@ -14,22 +11,24 @@ checkpoints/
 *.pth
 *.onnx
 events.out.tfevents.*
-
-# Datasets
 /week03/kws/data/
 /week05/data/
-
-# IDE
 .vscode/
 .idea/
-
-# Temporary files
 *.tmp
 .env
 
 /week05/logs/*
 !/week05/logs/train_c12_l32_concat.log
 
-# HW2 intermediate evaluation results
 /week05/results_*.json
 !/week05/results_c12_l32_concat.json
+
+!/week03/kws/weights/kws_v50.ckpt
+!/week05/weights/stream_c12_l32_concat.pt
+
+/week13/.venv/
+/week13/checkpoint/
+/week13/outputs/
+/week13/.ipynb_checkpoints/
+/week13/__pycache__/
