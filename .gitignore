@@ -27,6 +27,17 @@ events.out.tfevents.*
 !/week03/kws/weights/kws_v50.ckpt
 !/week05/weights/stream_c12_l32_concat.pt
 
+/week10/.venv/
+/week10/LibriSpeech/
+/week10/overfit_results/
+/week10/dev-clean.tar.gz
+/week10/**/*.pt
+/week10/**/*.pth
+/week10/**/*.ckpt
+/week10/**/*.safetensors
+/week10/**/__pycache__/
+/week10/**/.ipynb_checkpoints/
+
 /week13/.venv/
 /week13/checkpoint/
 /week13/outputs/
